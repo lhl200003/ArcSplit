@@ -11,7 +11,9 @@ export function shortAddress(value?: string, chars = 4) {
 export function formatUsdc(value?: bigint, digits = 2) {
   if (value === undefined) return '—'
   const numeric = Number(value) / 1_000_000
-  return new Intl.NumberFormat('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(numeric)
+  // A sub-cent balance is still real, claimable USDC — show it instead of "0.00".
+  const maxDigits = numeric > 0 && numeric < 0.01 ? 6 : digits
+  return new Intl.NumberFormat('en-US', { minimumFractionDigits: digits, maximumFractionDigits: maxDigits }).format(numeric)
 }
 
 export function explorerTx(hash: string) { return `https://testnet.arcscan.app/tx/${hash}` }
