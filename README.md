@@ -51,13 +51,27 @@ PROJECT_SUMMARY.md      Short project overview
 README.md               Project documentation
 vite.config.ts          Vite configuration
 ```
+Run locally
+Frontend (Node 18+):
+```bash
+npm install
+npm run dev
+```
+The factory address comes from `.env` (`VITE_ARC_SPLIT_FACTORY_ADDRESS`, see `.env.example`); a built-in fallback points at the deployment below. Other scripts: `npm run build`, `npm run lint`, `npm run preview`.
+Contracts (Foundry):
+```bash
+cd contracts
+forge test -vv
+forge script script/DeployArcSplit.s.sol --rpc-url https://rpc.testnet.arc.network --broadcast
+```
 Tests
 Contract tests live in `contracts/test/ArcSplit.t.sol` and do not require `forge-std`.
 ```bash
 cd contracts
 forge test -vv
 ```
-Covered cases: proportional allocation, remainder dust, accumulated deposits, double claim, non-recipient claim, zero deposit, recipient count limits, zero/duplicate recipients, shares not equal to 100%, and factory owner indexing.
+Covered cases: proportional allocation, remainder dust, accumulated deposits, double claim, non-recipient claim, zero deposit, recipient count limits, zero/duplicate recipients, shares not equal to 100%, factory owner indexing, factory recipient indexing, and reentrancy blocking on deposit and claim.
 The frontend converts percentages to basis points in `src/lib/shares.ts` and will not submit a split unless the resulting BPS total is exactly `10000`.
+Note: the factory deployed at the address above predates the recipient index (`getVaultsByRecipient`). The frontend uses the index when the configured factory provides it and otherwise falls back to scanning recent vaults, caching discoveries in the browser. Redeploy the factory to make recipient discovery a single call.
 Status
-Maintained on Arc Testnet. Last reviewed: 2026-09-12.
+Maintained on Arc Testnet. Last reviewed: 2026-11-28.
