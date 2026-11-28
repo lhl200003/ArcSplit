@@ -3,7 +3,10 @@ import { arcTestnet, ARC_CHAIN_HEX, ARC_CHAIN_ID, ARC_USDC_ADDRESS } from '../co
 
 export type WalletInfo = { uuid: string; name: string; icon: string; rdns: string }
 export type WalletProvider = EIP1193Provider & {
+  // EIP-1193 event payloads are untyped; handlers narrow them at the call site.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   on?: (event: string, listener: (...args: any[]) => void) => void
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   removeListener?: (event: string, listener: (...args: any[]) => void) => void
 }
 export type BrowserWallet = { info: WalletInfo; provider: WalletProvider }

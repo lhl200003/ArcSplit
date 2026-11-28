@@ -19,8 +19,19 @@ contract ArcSplitVault {
     mapping(address => uint256) public claimableOf;
     uint256 public totalDeposited;
 
+    uint256 private _guard = 1;
+
     event Deposited(address indexed depositor, uint256 amount);
     event Claimed(address indexed recipient, uint256 amount);
+
+    /// @dev Defense-in-depth: deposit/claim move tokens, so block reentrant
+    /// callbacks even though the USDC address is fixed at construction.
+    modifier nonReentrant() {
+        require(_guard == 1, "Reentrant call");
+        _guard = 2;
+        _;
+        _guard = 1;
+    }
 
     constructor(address owner_, address usdc_, address[] memory recipients_, uint16[] memory sharesBps_) {
         require(owner_ != address(0) && usdc_ != address(0), "Zero address");
@@ -47,7 +58,7 @@ contract ArcSplitVault {
 
     /// @notice Deposits ERC-20 USDC and updates recipient claims proportionally.
     /// Rounding dust is assigned to the final recipient so every deposited unit is accounted for.
-    function deposit(uint256 amount) external {
+    function deposit(uint256 amount) external nonReentrant {
         require(amount > 0, "Amount is zero");
         require(usdc.transferFrom(msg.sender, address(this), amount), "USDC transfer failed");
 
@@ -62,7 +73,7 @@ contract ArcSplitVault {
         emit Deposited(msg.sender, amount);
     }
 
-    function claim() external {
+    function claim() external nonReentrant {
         uint256 amount = claimableOf[msg.sender];
         require(amount > 0, "Nothing claimable");
         claimableOf[msg.sender] = 0;
@@ -76,6 +87,7 @@ contract ArcSplitFactory {
     address public immutable usdc;
     address[] public allVaults;
     mapping(address => address[]) private vaultsByOwner;
+    mapping(address => address[]) private vaultsByRecipient;
 
     event SplitCreated(address indexed owner, address indexed vault, uint256 recipients);
 
@@ -89,11 +101,20 @@ contract ArcSplitFactory {
         vault = address(split);
         allVaults.push(vault);
         vaultsByOwner[msg.sender].push(vault);
+        // Index by recipient so wallets can discover their vaults directly,
+        // without scanning every vault the factory ever created.
+        for (uint256 i; i < recipients.length; ++i) {
+            vaultsByRecipient[recipients[i]].push(vault);
+        }
         emit SplitCreated(msg.sender, vault, recipients.length);
     }
 
     function getVaultsByOwner(address owner) external view returns (address[] memory) {
         return vaultsByOwner[owner];
+    }
+
+    function getVaultsByRecipient(address recipient) external view returns (address[] memory) {
+        return vaultsByRecipient[recipient];
     }
 
     function allVaultsLength() external view returns (uint256) {
