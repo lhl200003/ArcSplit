@@ -16,14 +16,54 @@ contract MockUSDC is IERC20 {
         return true;
     }
 
-    function transfer(address to, uint256 amount) external returns (bool) {
+    function transfer(address to, uint256 amount) external virtual returns (bool) {
         require(balanceOf[msg.sender] >= amount, "balance");
         balanceOf[msg.sender] -= amount;
         balanceOf[to] += amount;
         return true;
     }
 
-    function transferFrom(address from, address to, uint256 amount) external returns (bool) {
+    function transferFrom(address from, address to, uint256 amount) external virtual returns (bool) {
+        require(allowance[from][msg.sender] >= amount, "allowance");
+        require(balanceOf[from] >= amount, "balance");
+        allowance[from][msg.sender] -= amount;
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+}
+
+/// @dev Token that tries to reenter the vault mid-transfer, to prove the guard works.
+contract ReentrantUSDC is MockUSDC {
+    ArcSplitVault public target;
+    bool public attackOnTransfer;
+    bool public attackOnTransferFrom;
+
+    function setTarget(ArcSplitVault vault) external {
+        target = vault;
+    }
+
+    function setAttack(bool onTransfer, bool onTransferFrom) external {
+        attackOnTransfer = onTransfer;
+        attackOnTransferFrom = onTransferFrom;
+    }
+
+    function transfer(address to, uint256 amount) external override returns (bool) {
+        if (attackOnTransfer) {
+            attackOnTransfer = false;
+            target.claim();
+        }
+        require(balanceOf[msg.sender] >= amount, "balance");
+        balanceOf[msg.sender] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external override returns (bool) {
+        if (attackOnTransferFrom) {
+            attackOnTransferFrom = false;
+            target.deposit(1);
+        }
         require(allowance[from][msg.sender] >= amount, "allowance");
         require(balanceOf[from] >= amount, "balance");
         allowance[from][msg.sender] -= amount;
@@ -275,9 +315,65 @@ contract ArcSplitTest {
         factory.createSplit(recipients, bps);
     }
 
+    function testFactoryIndexesVaultsByRecipient() external {
+        MockUSDC token = new MockUSDC();
+        ArcSplitFactory factory = new ArcSplitFactory(address(token));
+        (address[] memory recipients, uint16[] memory bps) = _twoParty(6_000, 4_000);
+
+        vm.prank(owner);
+        address vault = factory.createSplit(recipients, bps);
+
+        address[] memory aliceVaults = factory.getVaultsByRecipient(alice);
+        address[] memory bobVaults = factory.getVaultsByRecipient(bob);
+        address[] memory carolVaults = factory.getVaultsByRecipient(carol);
+        require(aliceVaults.length == 1 && aliceVaults[0] == vault, "alice indexed");
+        require(bobVaults.length == 1 && bobVaults[0] == vault, "bob indexed");
+        require(carolVaults.length == 0, "non-recipient not indexed");
+    }
+
     function testFactoryRejectsZeroUsdc() external {
         vm.expectRevert(_revert("Zero USDC address"));
         new ArcSplitFactory(address(0));
+    }
+
+    function testClaimCannotBeReentered() external {
+        ReentrantUSDC token = new ReentrantUSDC();
+        (address[] memory recipients, uint16[] memory bps) = _twoParty(6_000, 4_000);
+        ArcSplitFactory factory = new ArcSplitFactory(address(token));
+        vm.prank(owner);
+        ArcSplitVault vault = ArcSplitVault(factory.createSplit(recipients, bps));
+        _fund(MockUSDC(address(token)), vault, 100_000_000);
+        require(vault.claimableOf(alice) == 60_000_000, "setup allocation");
+
+        // During claim, the token tries to call claim() again from inside transfer().
+        token.setTarget(vault);
+        token.setAttack(true, false);
+
+        vm.expectRevert(_revert("Reentrant call"));
+        vm.prank(alice);
+        vault.claim();
+        require(vault.claimableOf(alice) == 60_000_000, "claimable restored after blocked reentry");
+    }
+
+    function testDepositCannotBeReentered() external {
+        ReentrantUSDC token = new ReentrantUSDC();
+        (address[] memory recipients, uint16[] memory bps) = _twoParty(6_000, 4_000);
+        ArcSplitFactory factory = new ArcSplitFactory(address(token));
+        vm.prank(owner);
+        ArcSplitVault vault = ArcSplitVault(factory.createSplit(recipients, bps));
+
+        token.mint(owner, 100_000_000);
+        vm.prank(owner);
+        token.approve(address(vault), 100_000_000);
+
+        // During deposit, the token tries to call deposit() again from inside transferFrom().
+        token.setTarget(vault);
+        token.setAttack(false, true);
+
+        vm.expectRevert(_revert("Reentrant call"));
+        vm.prank(owner);
+        vault.deposit(100_000_000);
+        require(vault.totalDeposited() == 0, "nothing deposited after blocked reentry");
     }
 
     function testGetRecipientsReturnsImmutableConfig() external {
